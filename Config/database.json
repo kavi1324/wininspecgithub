@@ -1,0 +1,26 @@
+{
+  "Enabled": true,
+  "Server": "wp000206768cls.ms.ds.uhc.com",
+  "Port": 1433,
+  "DatabaseName": "windows_inspec_portal_db",
+  "Username": "",
+  "Password": "",
+  "IntegratedSecurity": true,
+  "Encrypt": true,
+  "TrustServerCertificate": true,
+  "ConnectionTimeout": 10,
+  "CommandTimeout": 10,
+  "DatabaseRetrySeconds": 60,
+  "DatabaseConsoleDebug": true,
+  "DatabaseConsoleMaxChars": 4000,
+  "PortalServiceName": "InSpecPortal",
+  "PortalPort": 5000,
+  "DatabaseLogMode": "Summary",
+  "DatabaseSkipEndpoints": [
+    "/api/report-status",
+    "/api/db-report",
+    "/favicon.ico"
+  ],
+  "DatabaseMaxMessageChars": 4000,
+  "WatchdogHeartbeatMinutes": 60
+}
