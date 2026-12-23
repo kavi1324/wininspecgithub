@@ -1,0 +1,140 @@
+name: PowerShell Application - Build Artifact
+
+run-name: Artifact ${{ github.run_number }} - ${{ github.ref_name }}
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: powershell-artifact-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package PowerShell Application
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set artifact version
+        shell: pwsh
+        run: |
+          $version = "1.0.${{ github.run_number }}"
+          $commit = "${{ github.sha }}".Substring(0, 7)
+
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "COMMIT_SHORT=$commit" >> $env:GITHUB_ENV
+
+          Write-Host "Application version: $version"
+          Write-Host "Commit: $commit"
+
+      - name: Validate PowerShell syntax
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path . -Recurse -File -Filter *.ps1 |
+            Where-Object {
+              $_.FullName -notmatch '[\\/](\.git|\.github|node_modules|bin|obj)[\\/]'
+            }
+
+          if (-not $files) {
+            throw "No PowerShell .ps1 files were found."
+          }
+
+          $errors = @()
+
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $file.FullName,
+              [ref]$tokens,
+              [ref]$parseErrors
+            ) | Out-Null
+
+            if ($parseErrors.Count -gt 0) {
+              $errors += $parseErrors | ForEach-Object {
+                "$($file.FullName): $($_.Message)"
+              }
+            }
+          }
+
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            throw "PowerShell syntax validation failed."
+          }
+
+          Write-Host "Validated $($files.Count) PowerShell files."
+
+      - name: Create versioned ZIP artifact
+        shell: pwsh
+        run: |
+          $artifactName = "WinInspecPortal-$env:APP_VERSION-$env:COMMIT_SHORT"
+          $output = Join-Path $env:RUNNER_TEMP "$artifactName.zip"
+
+          $exclude = @(
+            '.git',
+            '.github',
+            'node_modules',
+            'bin',
+            'obj'
+          )
+
+          $files = Get-ChildItem -Path . -Recurse -File |
+            Where-Object {
+              $relative = [IO.Path]::GetRelativePath(
+                (Get-Location).Path,
+                $_.FullName
+              )
+
+              $firstSegment = $relative -split '[/\\]' | Select-Object -First 1
+
+              ($exclude -notcontains $firstSegment) -and
+              ($relative -notmatch '(^|[/\\])\.env($|\.)') -and
+              ($relative -notmatch '(^|[/\\])(secrets?|credentials?)([/\\]|$)') -and
+              ($relative -notmatch '(^|[/\\])[^/\\]*\.(pfx|p12|pem|key)$')
+            }
+
+          if (-not $files) {
+            throw "No application files found to package."
+          }
+
+          $stage = Join-Path $env:RUNNER_TEMP 'WinInspecPortal-package'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          foreach ($file in $files) {
+            $relative = [IO.Path]::GetRelativePath(
+              (Get-Location).Path,
+              $file.FullName
+            )
+
+            $destination = Join-Path $stage $relative
+            $parent = Split-Path $destination -Parent
+
+            New-Item -ItemType Directory -Path $parent -Force |
+              Out-Null
+
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+          }
+
+          Compress-Archive -Path "$stage\*" -DestinationPath $output -Force
+
+          "ARTIFACT_NAME=$artifactName" >> $env:GITHUB_ENV
+          "ARTIFACT_PATH=$output" >> $env:GITHUB_ENV
+
+          Write-Host "Created: $output"
+          Write-Host "Version: $env:APP_VERSION"
+          Write-Host "Files packaged: $($files.Count)"
+
+      - name: Upload GitHub Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_PATH }}
+          if-no-files-found: error
+          retention-days: 30
